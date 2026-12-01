@@ -1,0 +1,44 @@
+---
+- name: 收集所有节点的 RabbitMQ 日志到 data14 并打包（带时间戳）
+  hosts: gp_nodes
+  become: yes
+  vars:
+    local_collect_dir: "/tmp/all_rabbitmq_logs"
+    master_node: "data14"
+
+  tasks:
+    - name: 0. 固化当前时间戳与打包路径
+      ansible.builtin.set_fact:
+        archive_path: "/tmp/rabbitmq_all_logs_{{ lookup('pipe', 'date +%Y%m%d_%H%M%S') }}.tar.gz"
+      delegate_to: "{{ master_node }}"
+      run_once: true
+
+    - name: 1. 确保 data14 上存在临时收集目录
+      ansible.builtin.file:
+        path: "{{ local_collect_dir }}"
+        state: directory
+        owner: gpadmin
+        group: gpadmin
+        mode: '0755'
+      delegate_to: "{{ master_node }}"
+      run_once: true
+
+    - name: 2. 拉取每个节点的 RabbitMQ 主日志到 data14
+      ansible.builtin.fetch:
+        src: "/var/log/rabbitmq/rabbit@{{ inventory_hostname }}.log"
+        dest: "{{ local_collect_dir }}/rabbit@{{ inventory_hostname }}.log"
+        flat: yes
+
+    - name: 3. 在 data14 上打包所有日志并修改属主为 gpadmin
+      ansible.builtin.shell: |
+        tar -czf {{ archive_path }} -C {{ local_collect_dir }} .
+        chown gpadmin:gpadmin {{ archive_path }}
+        rm -rf {{ local_collect_dir }}
+      delegate_to: "{{ master_node }}"
+      run_once: true
+
+    - name: 4. 打印生成的压缩包路径方便下载
+      ansible.builtin.debug:
+        msg: "日志已打包完成，请执行下载命令：it2dl {{ archive_path }}"
+      delegate_to: "{{ master_node }}"
+      run_once: true
