@@ -1,0 +1,27 @@
+---
+- name: 彻底卸载并清理 RabbitMQ 与 Erlang
+  hosts: gp_nodes
+  become: yes
+
+  tasks:
+    - name: 1. 停止 rabbitmq-server 服务
+      ansible.builtin.systemd:
+        name: rabbitmq-server
+        state: stopped
+      ignore_errors: yes
+
+    - name: 2. 卸载 rabbitmq-server 与 erlang 软件包
+      ansible.builtin.dnf:
+        name:
+          - rabbitmq-server
+          - "erlang*"
+        state: absent
+
+    - name: 3. 清理残留数据与配置目录
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /var/lib/rabbitmq
+        - /etc/rabbitmq
+        - /var/log/rabbitmq
