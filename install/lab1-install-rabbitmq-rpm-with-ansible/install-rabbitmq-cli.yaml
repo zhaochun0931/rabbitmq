@@ -1,0 +1,62 @@
+---
+- name: 批量安装 RabbitMQ 并组建三节点集群
+  hosts: gp_nodes
+  become: yes
+  vars:
+    rpm_dest_dir: "/home/gpadmin/chun-test"
+    erlang_rpm: "erlang-27.3.4.6-1.el8.x86_64.rpm"
+    rabbitmq_rpm: "rabbitmq-server-4.2.10-1.el8.noarch.rpm"
+    master_node: "data14"
+    erlang_cookie: "ROCKY_EL8_RABBITMQ_CLUSTER_COOKIE_2026"
+    admin_user: "admin"
+    admin_password: "password"
+
+  tasks:
+    - name: 1. 本地安装 Erlang 与指定版本的 RabbitMQ
+      ansible.builtin.dnf:
+        name:
+          - "{{ rpm_dest_dir }}/{{ erlang_rpm }}"
+          - "{{ rpm_dest_dir }}/{{ rabbitmq_rpm }}"
+        state: present
+        disable_gpg_check: yes
+
+    - name: 2. 确保 /var/lib/rabbitmq 目录存在且属主正确
+      ansible.builtin.file:
+        path: /var/lib/rabbitmq
+        state: directory
+        owner: rabbitmq
+        group: rabbitmq
+        mode: '0755'
+
+    - name: 3. 统一写入相同的 .erlang.cookie
+      ansible.builtin.copy:
+        content: "{{ erlang_cookie }}"
+        dest: /var/lib/rabbitmq/.erlang.cookie
+        owner: rabbitmq
+        group: rabbitmq
+        mode: '0400'
+
+    - name: 4. 启动并设置 rabbitmq-server 开机自启
+      ansible.builtin.systemd:
+        name: rabbitmq-server
+        state: started
+        enabled: yes
+
+    - name: 5. 等待本地 RabbitMQ 节点完全就绪
+      ansible.builtin.command: rabbitmqctl await_online_nodes 1
+      changed_when: false
+
+    - name: 6. 将非主节点加入主节点集群 ({{ master_node }})
+      ansible.builtin.shell: |
+        rabbitmqctl join_cluster rabbit@{{ master_node }}
+      when: inventory_hostname != master_node
+
+    - name: 7. 在所有节点启用 Web 管理插件
+      ansible.builtin.command: rabbitmq-plugins enable rabbitmq_management
+
+    - name: 8. 在主节点创建管理员账号并赋权
+      ansible.builtin.shell: |
+        rabbitmqctl add_user {{ admin_user }} {{ admin_password }} || rabbitmqctl change_password {{ admin_user }} {{ admin_password }}
+        rabbitmqctl set_user_tags {{ admin_user }} administrator
+        rabbitmqctl set_permissions -p / {{ admin_user }} ".*" ".*" ".*"
+      when: inventory_hostname == master_node

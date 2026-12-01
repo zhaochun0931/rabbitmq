@@ -1,0 +1,73 @@
+---
+- name: 批量安装 RabbitMQ 并通过 Peer Discovery 组建集群
+  hosts: gp_nodes
+  become: yes
+  vars:
+    rpm_dest_dir: "/home/gpadmin/chun-test"
+    erlang_rpm: "erlang-27.3.4.6-1.el8.x86_64.rpm"
+    rabbitmq_rpm: "rabbitmq-server-4.2.10-1.el8.noarch.rpm"
+    master_node: "data14"
+    erlang_cookie: "ROCKY_EL8_RABBITMQ_CLUSTER_COOKIE_2026"
+    admin_user: "admin"
+    admin_password: "password"
+
+  tasks:
+    - name: 1. 本地安装 Erlang 与指定版本的 RabbitMQ
+      ansible.builtin.dnf:
+        name:
+          - "{{ rpm_dest_dir }}/{{ erlang_rpm }}"
+          - "{{ rpm_dest_dir }}/{{ rabbitmq_rpm }}"
+        state: present
+        disable_gpg_check: yes
+
+    - name: 2. 确保 /var/lib/rabbitmq 和 /etc/rabbitmq 目录存在且属主正确
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: rabbitmq
+        group: rabbitmq
+        mode: '0755'
+      loop:
+        - /var/lib/rabbitmq
+        - /etc/rabbitmq
+
+    - name: 3. 统一写入相同的 .erlang.cookie
+      ansible.builtin.copy:
+        content: "{{ erlang_cookie }}"
+        dest: /var/lib/rabbitmq/.erlang.cookie
+        owner: rabbitmq
+        group: rabbitmq
+        mode: '0400'
+
+    - name: 4. 生成包含 Peer Discovery 配置的 rabbitmq.conf
+      ansible.builtin.copy:
+        dest: /etc/rabbitmq/rabbitmq.conf
+        owner: rabbitmq
+        group: rabbitmq
+        mode: '0644'
+        content: |
+          # 使用静态配置文件进行节点自动发现
+          cluster_formation.peer_discovery_backend = classic_config
+          {% for host in groups['gp_nodes'] %}
+          cluster_formation.classic_config.nodes.{{ loop.index }} = rabbit@{{ hostvars[host]['ansible_hostname'] }}
+          {% endfor %}
+
+    - name: 5. 启动并设置 rabbitmq-server 开机自启（自动触发集群组建）
+      ansible.builtin.systemd:
+        name: rabbitmq-server
+        state: started
+        enabled: yes
+
+    - name: 6. 等待所有节点加入集群并上线
+      ansible.builtin.command: "rabbitmqctl await_online_nodes {{ groups['gp_nodes'] | length }}"
+      changed_when: false
+
+    - name: 7. 在所有节点启用 Web 管理插件
+      ansible.builtin.command: rabbitmq-plugins enable rabbitmq_management
+
+    - name: 8. 在主节点创建管理员账号并赋权
+      ansible.builtin.shell: |
+        rabbitmqctl add_user {{ admin_user }} {{ admin_password }} || rabbitmqctl change_password {{ admin_user }} {{ admin_password }}
+        rabbitmqctl set_user_tags {{ admin_user }} administrator
+        rabbitmqctl set_permissions -p / {{ admin_user }} ".*" ".*" ".*"
+      when: inventory_hostname == master_node
