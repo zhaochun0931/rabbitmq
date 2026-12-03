@@ -1,0 +1,39 @@
+docker compose up
+
+
+
+cp main.go go_app
+
+docker exec -it go-app sh
+
+go mod init rmq-client
+
+go get github.com/rabbitmq/amqp091-go
+
+go build -o rmq-client main.go
+
+./rmq-client
+
+
+
+
+
+
+
+
+
+cp client.py python_app
+
+docker exec -it python-app bash
+
+pip install aio-pika
+
+pip install aio-pika -i https://repo.huaweicloud.com/repository/pypi/simple/
+
+
+
+rabbitmqctl list_queues name leader --formatter pretty_table
+
+rabbitmq-queues rebalance all
+
+

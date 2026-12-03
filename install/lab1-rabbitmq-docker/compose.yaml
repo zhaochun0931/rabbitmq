@@ -1,25 +1,105 @@
 services:
-  rabbitmq:
-    image: rabbitmq:management
-    container_name: rabbitmq
-    hostname: rabbitmq
+  rabbit1:
+    image: rabbitmq:4.4.1-management
+    container_name: rabbit1
+    hostname: rabbit1
     stdin_open: true
     tty: true
     ports:
       - "5672:5672"
       - "15672:15672"
     environment:
-      RABBITMQ_ERLANG_COOKIE: "rabbitmq"
+      RABBITMQ_ERLANG_COOKIE: "rabbitmq_cluster_cookie"
       RABBITMQ_DEFAULT_USER: "admin"
       RABBITMQ_DEFAULT_PASS: "password"
     volumes:
-      # 格式为: 宿主机相对/绝对路径:容器内部路径
-      - ./rabbitmq_data:/var/lib/rabbitmq
-      # 如需自定义配置文件或启用插件，可按需挂载以下目录（可选）：
-      # - ./rabbitmq_enabled_plugins:/etc/rabbitmq/enabled_plugins
-      # - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
+      - ./rabbitmq_data/rabbit1:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
     networks:
       - rabbitmq_net
+
+  rabbit2:
+    image: rabbitmq:4.4.1-management
+    container_name: rabbit2
+    hostname: rabbit2
+    stdin_open: true
+    tty: true
+    ports:
+      - "5673:5672"
+      - "15673:15672"
+    environment:
+      RABBITMQ_ERLANG_COOKIE: "rabbitmq_cluster_cookie"
+      RABBITMQ_DEFAULT_USER: "admin"
+      RABBITMQ_DEFAULT_PASS: "password"
+    volumes:
+      - ./rabbitmq_data/rabbit2:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
+    networks:
+      - rabbitmq_net
+
+  rabbit3:
+    image: rabbitmq:4.4.1-management
+    container_name: rabbit3
+    hostname: rabbit3
+    stdin_open: true
+    tty: true
+    ports:
+      - "5674:5672"
+      - "15674:15672"
+    environment:
+      RABBITMQ_ERLANG_COOKIE: "rabbitmq_cluster_cookie"
+      RABBITMQ_DEFAULT_USER: "admin"
+      RABBITMQ_DEFAULT_PASS: "password"
+    volumes:
+      - ./rabbitmq_data/rabbit3:/var/lib/rabbitmq
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
+    networks:
+      - rabbitmq_net
+
+  go-app:
+    image: golang:1.23-alpine
+    container_name: go-app
+    working_dir: /app
+    stdin_open: true
+    tty: true
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./go_app:/app
+    environment:
+      RABBITMQ_URL: "amqp://admin:password@rabbit1:5672/"
+    depends_on:
+      - rabbit1
+      - rabbit2
+      - rabbit3
+    networks:
+      - rabbitmq_net
+    # 如果需要保持容器运行以便进入调试，保留 tail 命令；若有源码可直接改为 go run main.go
+    command: tail -f /dev/null
+
+  python-app:
+    image: python:3.12-slim
+    container_name: python-app
+    working_dir: /app
+    stdin_open: true
+    tty: true
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./python_app:/app
+    environment:
+      RABBITMQ_HOST: "rabbit1"
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: "admin"
+      RABBITMQ_PASS: "password"
+    depends_on:
+      - rabbit1
+      - rabbit2
+      - rabbit3
+    networks:
+      - rabbitmq_net
+    # 如果需要保持容器运行以便进入调试，保留 tail 命令；若有脚本可直接改为 python main.py
+    command: tail -f /dev/null
 
 networks:
   rabbitmq_net:
