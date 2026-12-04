@@ -32,6 +32,13 @@ pip install aio-pika -i https://repo.huaweicloud.com/repository/pypi/simple/
 
 
 
+
+docker exec -it rabbit1 bash
+
+
+rabbitmqctl list_queues name,leader,messages_ready  --formatter pretty_table
+
+
 rabbitmqctl list_queues name leader --formatter pretty_table
 
 rabbitmq-queues rebalance all
