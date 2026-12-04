@@ -30,6 +30,10 @@ pip install aio-pika
 
 pip install aio-pika -i https://repo.huaweicloud.com/repository/pypi/simple/
 
+python client.py
+
+
+
 
 
 
