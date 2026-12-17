@@ -1,0 +1,6 @@
+for i in {1..1000}; do
+  curl -s -o /dev/null -w "delete q-$i -> HTTP %{http_code}\n" \
+    -u admin:password \
+    -X DELETE \
+    "http://localhost:15672/api/queues/%2f/q-$i"
+done
