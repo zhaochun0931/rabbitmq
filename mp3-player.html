@@ -171,7 +171,7 @@
                 <div class="w-full h-16 sm:h-20 rounded-2xl bg-[#F7F7F5] border border-[#EBEBEB] px-3 py-2 flex items-end relative mb-6 overflow-hidden">
                     <canvas id="visualizerCanvas" class="w-full h-full"></canvas>
                     <div id="canvasHint" class="absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-300">
-                        <span class="text-[11px] text-[#8E8E93] tracking-widest uppercase">AUDIO SPECTRUM</span>
+                        <span id="canvasHintText" class="text-[11px] text-[#8E8E93] tracking-widest uppercase">AUDIO SPECTRUM</span>
                     </div>
                 </div>
             </div>
@@ -270,13 +270,13 @@
         <span id="toastMessage">提示信息</span>
     </div>
 
-    <!-- 隐藏音频元素 -->
-    <audio id="audioElement"></audio>
+    <!-- 隐藏音频元素（已添加 playsinline / webkit-playsinline 支持 iOS 后台播放） -->
+    <audio id="audioElement" playsinline webkit-playsinline preload="metadata"></audio>
 
     <script>
         /**
          * 本地音乐播放器 - 极简浅色风格网页版 MP3 音乐播放器
-         * 核心功能：文件夹递归导入、拖拽扫描、时长异步读取、搜索筛选、快捷键、实时细柱频谱与内置合成演示音频。
+         * 已兼容 iOS 后台播放与锁屏控制（Media Session API）
          */
         document.addEventListener('DOMContentLoaded', () => {
             // === DOM 元素 ===
@@ -319,10 +319,19 @@
 
             const canvas = document.getElementById('visualizerCanvas');
             const canvasHint = document.getElementById('canvasHint');
+            const canvasHintText = document.getElementById('canvasHintText');
             const ctx = canvas.getContext('2d');
 
             const toast = document.getElementById('toast');
             const toastMessage = document.getElementById('toastMessage');
+
+            // === 设备检测 ===
+            const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) ||
+                          (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+            if (isIOS) {
+                canvasHintText.textContent = 'IOS BACKGROUND MODE';
+            }
 
             // === 应用状态 ===
             // track: { id, title, artist, folder, relativePath, url, duration, isDemo }
@@ -343,6 +352,9 @@
             let dataArray = null;
 
             function initAudioContext() {
+                // 关键修复：iOS 上不要用 Web Audio API 接管 <audio>，否则切后台/锁屏必静音
+                if (isIOS) return;
+
                 try {
                     if (!audioCtx) {
                         const AudioContextClass = window.AudioContext || window.webkitAudioContext;
@@ -380,7 +392,7 @@
                 const height = canvas.height / dpr;
 
                 ctx.clearRect(0, 0, width, height);
-                if (!analyser || !isPlaying || !dataArray) return;
+                if (isIOS || !analyser || !isPlaying || !dataArray) return;
 
                 analyser.getByteFrequencyData(dataArray);
                 const bars = Math.floor(analyser.frequencyBinCount * 0.72);
@@ -400,6 +412,26 @@
                     ctx.roundRect(x, y, barWidth, barHeight, [2, 2, 0, 0]);
                     ctx.fill();
                 }
+            }
+
+            // === Media Session API（iOS 锁屏控制 + 后台状态保持） ===
+            function updateMediaSession(track) {
+                if (!('mediaSession' in navigator) || !track) return;
+                navigator.mediaSession.metadata = new MediaMetadata({
+                    title: track.title,
+                    artist: track.artist || '本地音频',
+                    album: track.folder || '本地音乐播放器'
+                });
+
+                navigator.mediaSession.setActionHandler('play', () => playAudio());
+                navigator.mediaSession.setActionHandler('pause', () => pauseAudio());
+                navigator.mediaSession.setActionHandler('previoustrack', () => playPrev());
+                navigator.mediaSession.setActionHandler('nexttrack', () => playNext());
+                navigator.mediaSession.setActionHandler('seekto', (details) => {
+                    if (details.seekTime !== undefined && audio.duration) {
+                        audio.currentTime = details.seekTime;
+                    }
+                });
             }
 
             // === Toast 提示 ===
@@ -689,6 +721,7 @@
                 progressFill.style.width = '0%';
                 currentTimeEl.textContent = '00:00';
                 totalDurationEl.textContent = track.duration ? formatTime(track.duration) : '00:00';
+                updateMediaSession(track);
                 renderPlaylist();
 
                 if (autoPlay) playAudio();
@@ -704,6 +737,7 @@
                 audio.play().then(() => {
                     isPlaying = true;
                     updatePlayStateUI();
+                    updateMediaSession(playlist[currentIndex]);
                 }).catch(err => {
                     console.error('播放失败:', err);
                     showToast('音频播放失败，请检查文件格式');
@@ -719,7 +753,12 @@
             function updatePlayStateUI() {
                 playPauseIcon.className = isPlaying ? 'fa-solid fa-pause text-lg' : 'fa-solid fa-play text-lg ml-0.5';
                 vinylDisc.classList.toggle('playing', isPlaying);
-                canvasHint.style.opacity = isPlaying ? '0' : '1';
+                if (!isIOS) {
+                    canvasHint.style.opacity = isPlaying ? '0' : '1';
+                } else {
+                    canvasHint.style.opacity = '1';
+                    canvasHintText.textContent = isPlaying ? 'PLAYING IN BACKGROUND' : 'IOS BACKGROUND MODE';
+                }
                 renderPlaylist();
             }
 
@@ -782,6 +821,16 @@
             }
 
             // === 事件绑定 ===
+            // 同步原生播放/暂停事件（如 iOS 锁屏界面操作）
+            audio.addEventListener('play', () => {
+                isPlaying = true;
+                updatePlayStateUI();
+            });
+            audio.addEventListener('pause', () => {
+                isPlaying = false;
+                updatePlayStateUI();
+            });
+
             importFileBtn.addEventListener('click', () => fileInput.click());
             fileInput.addEventListener('change', (e) => {
                 if (e.target.files.length > 0) {
