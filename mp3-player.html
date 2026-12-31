@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>极简网页版 MP3 播放器</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Inter 字体 -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- 引入 Font Awesome 图标库 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* 基础排版与极简浅色主题 */
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+            background-color: #F7F7F5;
+            color: #1A1A1A;
+            overflow-x: hidden;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* 主卡片容器：纯白、大圆角、柔和微阴影 */
+        .player-card {
+            background-color: #FFFFFF;
+            border-radius: 24px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
+            border: 1px solid #EBEBEB;
+        }
+
+        /* 唱片微动效（极简克制） */
+        @keyframes spin-gentle {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
+        .disc-spin {
+            animation: spin-gentle 24s linear infinite;
+            animation-play-state: paused;
+        }
+        .disc-spin.playing {
+            animation-play-state: running;
+        }
+
+        /* 极简自定义滚动条 */
+        ::-webkit-scrollbar {
+            width: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #E2E2DE;
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #C8C8C4;
+        }
+
+        /* 极简细进度条与音量滑块 */
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+            margin: 0;
+        }
+        input[type="range"]:focus {
+            outline: none;
+        }
+        input[type="range"]::-webkit-slider-runnable-track {
+            height: 4px;
+            border-radius: 9999px;
+            background: #EBEBEB;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 12px;
+            width: 12px;
+            border-radius: 50%;
+            background: #1A1A1A;
+            margin-top: -4px;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+            transition: transform 0.15s ease;
+        }
+        input[type="range"]::-webkit-slider-thumb:hover {
+            transform: scale(1.2);
+        }
+
+        /* 拖拽悬停简洁虚线遮罩 */
+        .drop-overlay {
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.2s ease;
+        }
+        .drop-overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4 sm:p-6 md:p-8 selection:bg-[#1A1A1A] selection:text-white">
+
+    <!-- 全局文件/文件夹拖拽遮罩 -->
+    <div id="dropOverlay" class="drop-overlay fixed inset-0 z-50 bg-[#F7F7F5]/95 backdrop-blur-sm flex flex-col items-center justify-center border-2 border-dashed border-[#1A1A1A]/30 m-4 sm:m-6 rounded-3xl">
+        <div class="w-16 h-16 rounded-2xl bg-white border border-[#EBEBEB] shadow-sm flex items-center justify-center mb-4">
+            <i class="fa-regular fa-folder-open text-2xl text-[#1A1A1A]"></i>
+        </div>
+        <h2 class="text-xl font-semibold text-[#1A1A1A] mb-1.5">松开鼠标导入音频或文件夹</h2>
+        <p class="text-sm text-[#8E8E93]">自动递归扫描子目录 · 支持 MP3, WAV, FLAC, OGG, M4A, AAC, WMA</p>
+    </div>
+
+    <!-- 主播放器容器：居中双栏响应式布局 -->
+    <main class="w-full max-w-5xl player-card p-5 sm:p-8 lg:p-9 flex flex-col lg:flex-row gap-8 lg:gap-10">
+
+        <!-- 左侧：当前播放控制与极简封面/频谱区 -->
+        <section class="flex-1 flex flex-col justify-between min-w-0">
+            <!-- 顶部栏：品牌标题 + 导入按钮 -->
+            <header class="flex flex-wrap items-center justify-between gap-3 mb-7">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-8 h-8 rounded-xl bg-[#1A1A1A] flex items-center justify-center">
+                        <i class="fa-solid fa-wave-square text-white text-xs"></i>
+                    </div>
+                    <div>
+                        <h1 class="text-base font-semibold tracking-tight text-[#1A1A1A] leading-tight">本地音乐播放器</h1>
+                        <p class="text-[11px] text-[#8E8E93] tracking-wide">LOCAL AUDIO</p>
+                    </div>
+                </div>
+
+                <!-- 隐藏的原生文件与文件夹选择器 -->
+                <input type="file" id="fileInput" accept="audio/*,.mp3,.wav,.flac,.ogg,.m4a,.aac,.wma" multiple class="hidden">
+                <input type="file" id="folderInput" webkitdirectory directory multiple class="hidden">
+
+                <!-- 按钮组 -->
+                <div class="flex items-center gap-2">
+                    <button id="importFileBtn" class="px-3.5 py-2 rounded-xl bg-white hover:bg-[#F0F0ED] border border-[#EBEBEB] text-xs font-medium text-[#333333] transition-colors flex items-center gap-1.5 active:scale-[0.98]">
+                        <i class="fa-regular fa-file-audio text-[#8E8E93]"></i>
+                        <span>选择文件</span>
+                    </button>
+                    <button id="importFolderBtn" class="px-3.5 py-2 rounded-xl bg-[#1A1A1A] hover:bg-[#333333] text-xs font-medium text-white transition-colors flex items-center gap-1.5 active:scale-[0.98]">
+                        <i class="fa-regular fa-folder-open"></i>
+                        <span>选择文件夹</span>
+                    </button>
+                </div>
+            </header>
+
+            <!-- 中间：极简封面 + 歌曲信息 + 实时频谱 -->
+            <div class="flex flex-col items-center my-2">
+                <!-- 极简圆形唱片封面 -->
+                <div class="w-44 h-44 sm:w-52 sm:h-52 rounded-full bg-[#F7F7F5] border border-[#EBEBEB] p-3 mb-6 flex items-center justify-center">
+                    <div id="vinylDisc" class="disc-spin w-full h-full rounded-full bg-white border border-[#EBEBEB] shadow-sm flex items-center justify-center relative">
+                        <!-- 极简同心圆纹理 -->
+                        <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full border border-[#F0F0ED] flex items-center justify-center">
+                            <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-full border border-[#EBEBEB] bg-[#F7F7F5] flex items-center justify-center">
+                                <div class="w-5 h-5 rounded-full bg-[#1A1A1A]"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 曲目名称、艺术家、来源文件夹标签 -->
+                <div class="text-center w-full px-2 mb-5">
+                    <h2 id="trackTitle" class="text-xl sm:text-2xl font-semibold text-[#1A1A1A] tracking-tight truncate mb-1">尚未选择曲目</h2>
+                    <div class="flex items-center justify-center gap-2 flex-wrap">
+                        <p id="trackArtist" class="text-sm text-[#8E8E93] truncate">点击“选择文件夹”或直接拖入目录</p>
+                        <span id="trackFolderBadge" class="hidden px-2 py-0.5 rounded-md bg-[#F7F7F5] border border-[#EBEBEB] text-[11px] text-[#666666] truncate max-w-[220px]"></span>
+                    </div>
+                </div>
+
+                <!-- 极简细柱状实时音频频谱 Canvas -->
+                <div class="w-full h-16 sm:h-20 rounded-2xl bg-[#F7F7F5] border border-[#EBEBEB] px-3 py-2 flex items-end relative mb-6 overflow-hidden">
+                    <canvas id="visualizerCanvas" class="w-full h-full"></canvas>
+                    <div id="canvasHint" class="absolute inset-0 flex items-center justify-center pointer-events-none transition-opacity duration-300">
+                        <span class="text-[11px] text-[#8E8E93] tracking-widest uppercase">AUDIO SPECTRUM</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 底部：进度条 + 播放控制 + 音量 -->
+            <div class="space-y-5">
+                <!-- 细进度条与时间 -->
+                <div class="space-y-2">
+                    <div class="relative flex items-center">
+                        <input type="range" id="progressBar" min="0" max="100" value="0" step="0.1" class="w-full z-10">
+                        <div id="progressFill" class="absolute left-0 h-[4px] bg-[#1A1A1A] rounded-full pointer-events-none" style="width: 0%;"></div>
+                    </div>
+                    <div class="flex justify-between items-center text-[11px] font-mono text-[#8E8E93]">
+                        <span id="currentTime">00:00</span>
+                        <span class="font-sans hidden sm:inline text-[#A1A1A6]">空格 播放/暂停 · ← / → 快退/快进 5s</span>
+                        <span id="totalDuration">00:00</span>
+                    </div>
+                </div>
+
+                <!-- 主控制区 -->
+                <div class="flex flex-col sm:flex-row items-center justify-between gap-4 pt-1">
+                    <!-- 播放模式 -->
+                    <button id="modeBtn" title="列表循环" class="w-10 h-10 rounded-full hover:bg-[#F0F0ED] text-[#333333] flex items-center justify-center transition-colors relative">
+                        <i id="modeIcon" class="fa-solid fa-repeat text-sm"></i>
+                        <span id="modeBadge" class="hidden absolute -top-0.5 -right-0.5 w-4 h-4 rounded-full bg-[#1A1A1A] text-white text-[9px] font-bold flex items-center justify-center">1</span>
+                    </button>
+
+                    <!-- 上一曲 / 播放暂停 / 下一曲 -->
+                    <div class="flex items-center gap-4 sm:gap-5">
+                        <button id="prevBtn" title="上一曲" class="w-10 h-10 rounded-full hover:bg-[#F0F0ED] text-[#333333] flex items-center justify-center transition-all active:scale-95">
+                            <i class="fa-solid fa-backward-step text-base"></i>
+                        </button>
+                        <button id="playPauseBtn" title="播放 / 暂停 (空格)" class="w-14 h-14 rounded-full bg-[#1A1A1A] hover:bg-[#333333] text-white shadow-sm flex items-center justify-center transition-all active:scale-95">
+                            <i id="playPauseIcon" class="fa-solid fa-play text-lg ml-0.5"></i>
+                        </button>
+                        <button id="nextBtn" title="下一曲" class="w-10 h-10 rounded-full hover:bg-[#F0F0ED] text-[#333333] flex items-center justify-center transition-all active:scale-95">
+                            <i class="fa-solid fa-forward-step text-base"></i>
+                        </button>
+                    </div>
+
+                    <!-- 音量滑块与静音 -->
+                    <div class="flex items-center gap-2 w-32">
+                        <button id="muteBtn" title="静音 / 取消静音" class="w-8 h-8 rounded-full hover:bg-[#F0F0ED] text-[#333333] flex items-center justify-center transition-colors shrink-0">
+                            <i id="volumeIcon" class="fa-solid fa-volume-high text-xs"></i>
+                        </button>
+                        <div class="relative flex-1 flex items-center">
+                            <input type="range" id="volumeBar" min="0" max="1" step="0.01" value="0.8" class="w-full z-10">
+                            <div id="volumeFill" class="absolute left-0 h-[4px] bg-[#1A1A1A] rounded-full pointer-events-none" style="width: 80%;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 右侧：播放列表与搜索栏 -->
+        <aside class="w-full lg:w-[340px] flex flex-col border-t lg:border-t-0 lg:border-l border-[#EBEBEB] pt-6 lg:pt-0 lg:pl-8">
+            <!-- 列表头部 -->
+            <div class="flex items-center justify-between mb-3.5">
+                <div class="flex items-center gap-2">
+                    <h3 class="text-sm font-semibold text-[#1A1A1A]">播放列表</h3>
+                    <span id="trackCount" class="px-2 py-0.5 rounded-full bg-[#F7F7F5] border border-[#EBEBEB] text-[11px] text-[#8E8E93] font-mono">0</span>
+                </div>
+                <button id="clearListBtn" class="hidden text-xs text-[#8E8E93] hover:text-[#1A1A1A] transition-colors flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[#F0F0ED]">
+                    <i class="fa-regular fa-trash-can text-[11px]"></i>
+                    <span>清空</span>
+                </button>
+            </div>
+
+            <!-- 实时搜索栏 -->
+            <div class="relative mb-3.5">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-[#8E8E93] text-xs pointer-events-none"></i>
+                <input type="text" id="searchInput" placeholder="搜索歌名、歌手或文件夹..." class="w-full pl-8 pr-8 py-2 rounded-xl bg-[#F7F7F5] border border-transparent focus:bg-white focus:border-[#EBEBEB] focus:outline-none text-xs text-[#1A1A1A] placeholder-[#8E8E93] transition-colors">
+                <button id="clearSearchBtn" title="清除搜索" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 text-[#8E8E93] hover:text-[#1A1A1A] text-xs">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- 歌曲列表容器 -->
+            <div id="playlistContainer" class="flex-1 overflow-y-auto max-h-64 lg:max-h-[370px] pr-1 space-y-1.5">
+                <!-- 动态渲染 -->
+            </div>
+
+            <!-- 底部操作：内置演示音频 -->
+            <div class="mt-4 pt-4 border-t border-[#EBEBEB] space-y-2">
+                <button id="playDemoBtn" class="w-full py-2.5 px-4 rounded-xl bg-[#F7F7F5] hover:bg-[#F0F0ED] border border-[#EBEBEB] text-[#1A1A1A] text-xs font-medium flex items-center justify-center gap-2 transition-colors active:scale-[0.98]">
+                    <i class="fa-solid fa-play text-[10px]"></i>
+                    <span>试听演示音频</span>
+                </button>
+                <p class="text-[11px] text-[#8E8E93] text-center">纯本地浏览器读取播放，文件绝不上传</p>
+            </div>
+        </aside>
+    </main>
+
+    <!-- 极简 Toast 提示 -->
+    <div id="toast" class="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-[#1A1A1A] text-white text-xs shadow-lg flex items-center gap-2 opacity-0 pointer-events-none transition-all duration-200 translate-y-2">
+        <span id="toastMessage">提示信息</span>
+    </div>
+
+    <!-- 隐藏音频元素 -->
+    <audio id="audioElement"></audio>
+
+    <script>
+        /**
+         * 本地音乐播放器 - 极简浅色风格网页版 MP3 音乐播放器
+         * 核心功能：文件夹递归导入、拖拽扫描、时长异步读取、搜索筛选、快捷键、实时细柱频谱与内置合成演示音频。
+         */
+        document.addEventListener('DOMContentLoaded', () => {
+            // === DOM 元素 ===
+            const audio = document.getElementById('audioElement');
+            const fileInput = document.getElementById('fileInput');
+            const folderInput = document.getElementById('folderInput');
+            const importFileBtn = document.getElementById('importFileBtn');
+            const importFolderBtn = document.getElementById('importFolderBtn');
+            const dropOverlay = document.getElementById('dropOverlay');
+
+            const playPauseBtn = document.getElementById('playPauseBtn');
+            const playPauseIcon = document.getElementById('playPauseIcon');
+            const prevBtn = document.getElementById('prevBtn');
+            const nextBtn = document.getElementById('nextBtn');
+            const modeBtn = document.getElementById('modeBtn');
+            const modeIcon = document.getElementById('modeIcon');
+            const modeBadge = document.getElementById('modeBadge');
+
+            const progressBar = document.getElementById('progressBar');
+            const progressFill = document.getElementById('progressFill');
+            const currentTimeEl = document.getElementById('currentTime');
+            const totalDurationEl = document.getElementById('totalDuration');
+
+            const volumeBar = document.getElementById('volumeBar');
+            const volumeFill = document.getElementById('volumeFill');
+            const muteBtn = document.getElementById('muteBtn');
+            const volumeIcon = document.getElementById('volumeIcon');
+
+            const vinylDisc = document.getElementById('vinylDisc');
+            const trackTitle = document.getElementById('trackTitle');
+            const trackArtist = document.getElementById('trackArtist');
+            const trackFolderBadge = document.getElementById('trackFolderBadge');
+
+            const playlistContainer = document.getElementById('playlistContainer');
+            const trackCount = document.getElementById('trackCount');
+            const clearListBtn = document.getElementById('clearListBtn');
+            const searchInput = document.getElementById('searchInput');
+            const clearSearchBtn = document.getElementById('clearSearchBtn');
+            const playDemoBtn = document.getElementById('playDemoBtn');
+
+            const canvas = document.getElementById('visualizerCanvas');
+            const canvasHint = document.getElementById('canvasHint');
+            const ctx = canvas.getContext('2d');
+
+            const toast = document.getElementById('toast');
+            const toastMessage = document.getElementById('toastMessage');
+
+            // === 应用状态 ===
+            // track: { id, title, artist, folder, relativePath, url, duration, isDemo }
+            let playlist = [];
+            let currentIndex = -1;
+            let isPlaying = false;
+            let playMode = 'list'; // 'list' | 'single' | 'shuffle'
+            let lastVolume = 0.8;
+            let isSeeking = false;
+            let searchQuery = '';
+
+            const AUDIO_EXT_REGEX = /\.(mp3|wav|flac|ogg|m4a|aac|wma)$/i;
+
+            // === Web Audio API 实时频谱 ===
+            let audioCtx = null;
+            let analyser = null;
+            let sourceNode = null;
+            let dataArray = null;
+
+            function initAudioContext() {
+                try {
+                    if (!audioCtx) {
+                        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                        audioCtx = new AudioContextClass();
+                        analyser = audioCtx.createAnalyser();
+                        analyser.fftSize = 128;
+                        analyser.smoothingTimeConstant = 0.82;
+                        sourceNode = audioCtx.createMediaElementSource(audio);
+                        sourceNode.connect(analyser);
+                        analyser.connect(audioCtx.destination);
+                        dataArray = new Uint8Array(analyser.frequencyBinCount);
+                    }
+                    if (audioCtx.state === 'suspended') {
+                        audioCtx.resume();
+                    }
+                } catch (err) {
+                    console.warn('Web Audio API 初始化失败:', err);
+                }
+            }
+
+            function resizeCanvas() {
+                const rect = canvas.parentElement.getBoundingClientRect();
+                const dpr = window.devicePixelRatio || 1;
+                canvas.width = Math.max(1, rect.width - 24) * dpr;
+                canvas.height = Math.max(1, rect.height - 16) * dpr;
+                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            }
+            window.addEventListener('resize', resizeCanvas);
+            resizeCanvas();
+
+            function drawVisualizer() {
+                requestAnimationFrame(drawVisualizer);
+                const dpr = window.devicePixelRatio || 1;
+                const width = canvas.width / dpr;
+                const height = canvas.height / dpr;
+
+                ctx.clearRect(0, 0, width, height);
+                if (!analyser || !isPlaying || !dataArray) return;
+
+                analyser.getByteFrequencyData(dataArray);
+                const bars = Math.floor(analyser.frequencyBinCount * 0.72);
+                const gap = 4;
+                const barWidth = Math.max(2, (width - (bars - 1) * gap) / bars);
+
+                for (let i = 0; i < bars; i++) {
+                    const value = dataArray[i] || 0;
+                    const ratio = value / 255;
+                    const barHeight = Math.max(2, ratio * (height - 4));
+                    const x = i * (barWidth + gap);
+                    const y = height - barHeight;
+
+                    // 极简浅灰到炭黑配色
+                    ctx.fillStyle = ratio > 0.45 ? '#1A1A1A' : ratio > 0.2 ? '#555555' : '#C8C8C4';
+                    ctx.beginPath();
+                    ctx.roundRect(x, y, barWidth, barHeight, [2, 2, 0, 0]);
+                    ctx.fill();
+                }
+            }
+
+            // === Toast 提示 ===
+            let toastTimer = null;
+            function showToast(msg) {
+                toastMessage.textContent = msg;
+                toast.classList.remove('opacity-0', 'translate-y-2', 'pointer-events-none');
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => {
+                    toast.classList.add('opacity-0', 'translate-y-2', 'pointer-events-none');
+                }, 2400);
+            }
+
+            // === 工具函数 ===
+            function formatTime(seconds) {
+                if (isNaN(seconds) || !isFinite(seconds) || seconds <= 0) return '00:00';
+                const mins = Math.floor(seconds / 60);
+                const secs = Math.floor(seconds % 60);
+                return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+            }
+
+            function isAudioFile(file) {
+                return (file.type && file.type.startsWith('audio/')) || AUDIO_EXT_REGEX.test(file.name);
+            }
+
+            function parseFileName(fileName) {
+                const base = fileName.replace(/\.[^/.]+$/, '');
+                if (base.includes(' - ')) {
+                    const parts = base.split(' - ');
+                    return { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() };
+                }
+                return { artist: '本地音频', title: base.trim() };
+            }
+
+            function getFolderFromPath(relativePath) {
+                if (!relativePath || !relativePath.includes('/')) return '';
+                const parts = relativePath.split('/').filter(Boolean);
+                parts.pop();
+                return parts.join('/');
+            }
+
+            // 后台预读取单个音频时长并刷新列表显示
+            function probeTrackDuration(track) {
+                const tempAudio = new Audio();
+                tempAudio.preload = 'metadata';
+                tempAudio.src = track.url;
+                tempAudio.addEventListener('loadedmetadata', () => {
+                    if (isFinite(tempAudio.duration)) {
+                        track.duration = tempAudio.duration;
+                        const el = playlistContainer.querySelector(`[data-duration-id="${track.id}"]`);
+                        if (el) el.textContent = formatTime(track.duration);
+                    }
+                    tempAudio.src = '';
+                }, { once: true });
+            }
+
+            // === 合成轻柔演示音频 (WAV Blob) ===
+            function createDemoWavBlob() {
+                const sampleRate = 44100;
+                const duration = 12;
+                const numSamples = sampleRate * duration;
+                const buffer = new ArrayBuffer(44 + numSamples * 2);
+                const view = new DataView(buffer);
+
+                const writeString = (offset, str) => {
+                    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+                };
+
+                writeString(0, 'RIFF');
+                view.setUint32(4, 36 + numSamples * 2, true);
+                writeString(8, 'WAVE');
+                writeString(12, 'fmt ');
+                view.setUint32(16, 16, true);
+                view.setUint16(20, 1, true);
+                view.setUint16(22, 1, true);
+                view.setUint32(24, sampleRate, true);
+                view.setUint32(28, sampleRate * 2, true);
+                view.setUint16(32, 2, true);
+                view.setUint16(34, 16, true);
+                writeString(36, 'data');
+                view.setUint32(40, numSamples * 2, true);
+
+                // 柔和的大七和弦进行
+                const chords = [
+                    [261.63, 329.63, 392.00, 493.88],
+                    [220.00, 261.63, 329.63, 392.00],
+                    [174.61, 220.00, 261.63, 329.63],
+                    [196.00, 246.94, 293.66, 392.00]
+                ];
+
+                for (let i = 0; i < numSamples; i++) {
+                    const t = i / sampleRate;
+                    const idx = Math.floor(t / 3) % chords.length;
+                    const ct = t % 3;
+                    const env = Math.sin((ct / 3) * Math.PI);
+                    let sample = 0;
+                    for (const f of chords[idx]) {
+                        sample += Math.sin(2 * Math.PI * f * t) * 0.11;
+                        sample += Math.sin(2 * Math.PI * f * 2 * t) * 0.025;
+                    }
+                    const s = Math.max(-1, Math.min(1, sample * env * (0.8 + 0.2 * Math.sin(2 * Math.PI * 1.5 * t))));
+                    view.setInt16(44 + i * 2, s * 0x7FFF, true);
+                }
+
+                return new Blob([view], { type: 'audio/wav' });
+            }
+
+            // === 批量导入音频并自然排序 ===
+            function addFileEntries(entries) {
+                const validEntries = entries.filter(item => isAudioFile(item.file));
+                if (validEntries.length === 0) {
+                    showToast('未检测到支持的音频文件');
+                    return;
+                }
+
+                validEntries.sort((a, b) => {
+                    const pathA = a.relativePath || a.file.name;
+                    const pathB = b.relativePath || b.file.name;
+                    return pathA.localeCompare(pathB, 'zh-CN', { numeric: true });
+                });
+
+                const wasEmpty = playlist.length === 0;
+                validEntries.forEach(({ file, relativePath }) => {
+                    const { title, artist } = parseFileName(file.name);
+                    const folder = getFolderFromPath(relativePath);
+                    const url = URL.createObjectURL(file);
+                    const track = {
+                        id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+                        title,
+                        artist,
+                        folder,
+                        relativePath: relativePath || file.name,
+                        url,
+                        duration: null,
+                        isDemo: false
+                    };
+                    playlist.push(track);
+                    probeTrackDuration(track);
+                });
+
+                renderPlaylist();
+                showToast(`已导入 ${validEntries.length} 首音频`);
+                if (wasEmpty) loadTrack(0, true);
+            }
+
+            // === 递归扫描拖拽的文件夹 (FileSystemEntry) ===
+            function readEntryRecursively(entry, basePath = '') {
+                return new Promise((resolve) => {
+                    if (entry.isFile) {
+                        entry.file(
+                            file => resolve([{ file, relativePath: basePath + file.name }]),
+                            () => resolve([])
+                        );
+                    } else if (entry.isDirectory) {
+                        const reader = entry.createReader();
+                        const allEntries = [];
+                        const readBatch = () => {
+                            reader.readEntries(async (batch) => {
+                                if (!batch.length) {
+                                    const nested = await Promise.all(
+                                        allEntries.map(child => readEntryRecursively(child, `${basePath}${entry.name}/`))
+                                    );
+                                    resolve(nested.flat());
+                                } else {
+                                    allEntries.push(...batch);
+                                    readBatch();
+                                }
+                            }, () => resolve([]));
+                        };
+                        readBatch();
+                    } else {
+                        resolve([]);
+                    }
+                });
+            }
+
+            // === 渲染播放列表 ===
+            function renderPlaylist() {
+                const query = searchQuery.trim().toLowerCase();
+                const filtered = playlist
+                    .map((track, index) => ({ track, index }))
+                    .filter(({ track }) => {
+                        if (!query) return true;
+                        return (
+                            track.title.toLowerCase().includes(query) ||
+                            track.artist.toLowerCase().includes(query) ||
+                            (track.folder && track.folder.toLowerCase().includes(query))
+                        );
+                    });
+
+                trackCount.textContent = query ? `${filtered.length}/${playlist.length}` : playlist.length;
+                clearListBtn.classList.toggle('hidden', playlist.length === 0);
+                playlistContainer.innerHTML = '';
+
+                if (playlist.length === 0) {
+                    playlistContainer.innerHTML = `
+                        <div class="h-44 flex flex-col items-center justify-center text-[#8E8E93] text-center px-4 border border-dashed border-[#EBEBEB] rounded-2xl bg-[#F7F7F5]/60">
+                            <i class="fa-regular fa-folder-open text-2xl mb-2 opacity-60"></i>
+                            <p class="text-xs font-medium text-[#333333]">列表为空</p>
+                            <p class="text-[11px] mt-1">选择文件夹或拖入目录开始播放</p>
+                        </div>
+                    `;
+                    return;
+                }
+
+                if (filtered.length === 0) {
+                    playlistContainer.innerHTML = `
+                        <div class="h-32 flex flex-col items-center justify-center text-[#8E8E93] text-center px-4 rounded-2xl bg-[#F7F7F5]/60">
+                            <p class="text-xs">未找到匹配 “${searchQuery}” 的曲目</p>
+                        </div>
+                    `;
+                    return;
+                }
+
+                filtered.forEach(({ track, index }) => {
+                    const isActive = index === currentIndex;
+                    const item = document.createElement('div');
+                    item.className = `group flex items-center justify-between gap-2.5 p-2.5 rounded-xl cursor-pointer transition-colors ${
+                        isActive
+                            ? 'bg-[#F0F0ED] text-[#1A1A1A]'
+                            : 'hover:bg-[#F7F7F5] text-[#333333]'
+                    }`;
+
+                    const folderTag = track.folder
+                        ? `<span class="inline-block px-1.5 py-0.5 rounded bg-white border border-[#EBEBEB] text-[10px] text-[#8E8E93] truncate max-w-[140px]">${track.folder}</span>`
+                        : '';
+
+                    item.innerHTML = `
+                        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div class="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 text-[10px] ${
+                                isActive ? 'bg-[#1A1A1A] text-white' : 'text-[#8E8E93] bg-[#F7F7F5] group-hover:bg-white'
+                            }">
+                                ${isActive && isPlaying
+                                    ? '<i class="fa-solid fa-pause text-[9px]"></i>'
+                                    : isActive
+                                        ? '<i class="fa-solid fa-play text-[9px] ml-0.5"></i>'
+                                        : `<span>${index + 1}</span>`
+                                }
+                            </div>
+                            <div class="min-w-0 flex-1">
+                                <p class="text-xs font-medium truncate ${isActive ? 'text-[#1A1A1A] font-semibold' : 'text-[#333333]'}">${track.title}</p>
+                                <div class="flex items-center gap-1.5 mt-0.5">
+                                    <span class="text-[11px] text-[#8E8E93] truncate">${track.artist}</span>
+                                    ${folderTag}
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <span data-duration-id="${track.id}" class="text-[11px] font-mono text-[#8E8E93]">${track.duration ? formatTime(track.duration) : '--:--'}</span>
+                            <button data-index="${index}" title="移除" class="delete-btn w-6 h-6 rounded-md hover:bg-[#E5E5E0] text-[#8E8E93] hover:text-[#1A1A1A] opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <i class="fa-solid fa-xmark text-[11px]"></i>
+                            </button>
+                        </div>
+                    `;
+
+                    item.addEventListener('click', (e) => {
+                        if (e.target.closest('.delete-btn')) return;
+                        loadTrack(index, true);
+                    });
+
+                    item.querySelector('.delete-btn').addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        removeTrack(index);
+                    });
+
+                    playlistContainer.appendChild(item);
+                });
+            }
+
+            // === 播放控制 ===
+            function loadTrack(index, autoPlay = false) {
+                if (index < 0 || index >= playlist.length) return;
+                currentIndex = index;
+                const track = playlist[index];
+                audio.src = track.url;
+                trackTitle.textContent = track.title;
+                trackArtist.textContent = track.artist;
+
+                if (track.folder) {
+                    trackFolderBadge.textContent = track.folder;
+                    trackFolderBadge.classList.remove('hidden');
+                } else {
+                    trackFolderBadge.classList.add('hidden');
+                }
+
+                progressBar.value = 0;
+                progressFill.style.width = '0%';
+                currentTimeEl.textContent = '00:00';
+                totalDurationEl.textContent = track.duration ? formatTime(track.duration) : '00:00';
+                renderPlaylist();
+
+                if (autoPlay) playAudio();
+            }
+
+            function playAudio() {
+                if (playlist.length === 0) {
+                    showToast('请先导入音频或点击“试听演示音频”');
+                    return;
+                }
+                if (currentIndex === -1) loadTrack(0, false);
+                initAudioContext();
+                audio.play().then(() => {
+                    isPlaying = true;
+                    updatePlayStateUI();
+                }).catch(err => {
+                    console.error('播放失败:', err);
+                    showToast('音频播放失败，请检查文件格式');
+                });
+            }
+
+            function pauseAudio() {
+                audio.pause();
+                isPlaying = false;
+                updatePlayStateUI();
+            }
+
+            function updatePlayStateUI() {
+                playPauseIcon.className = isPlaying ? 'fa-solid fa-pause text-lg' : 'fa-solid fa-play text-lg ml-0.5';
+                vinylDisc.classList.toggle('playing', isPlaying);
+                canvasHint.style.opacity = isPlaying ? '0' : '1';
+                renderPlaylist();
+            }
+
+            function playPrev() {
+                if (playlist.length === 0) return;
+                if (playMode === 'shuffle' && playlist.length > 1) {
+                    let next;
+                    do { next = Math.floor(Math.random() * playlist.length); } while (next === currentIndex);
+                    loadTrack(next, true);
+                } else {
+                    loadTrack((currentIndex - 1 + playlist.length) % playlist.length, true);
+                }
+            }
+
+            function playNext() {
+                if (playlist.length === 0) return;
+                if (playMode === 'single') {
+                    audio.currentTime = 0;
+                    playAudio();
+                } else if (playMode === 'shuffle' && playlist.length > 1) {
+                    let next;
+                    do { next = Math.floor(Math.random() * playlist.length); } while (next === currentIndex);
+                    loadTrack(next, true);
+                } else {
+                    loadTrack((currentIndex + 1) % playlist.length, true);
+                }
+            }
+
+            function removeTrack(index) {
+                const removed = playlist[index];
+                if (removed.url) URL.revokeObjectURL(removed.url);
+                playlist.splice(index, 1);
+
+                if (playlist.length === 0) {
+                    resetPlayerUI();
+                } else if (index === currentIndex) {
+                    loadTrack(index % playlist.length, isPlaying);
+                } else if (index < currentIndex) {
+                    currentIndex--;
+                    renderPlaylist();
+                } else {
+                    renderPlaylist();
+                }
+                showToast('已移除曲目');
+            }
+
+            function resetPlayerUI() {
+                audio.pause();
+                audio.src = '';
+                currentIndex = -1;
+                isPlaying = false;
+                trackTitle.textContent = '尚未选择曲目';
+                trackArtist.textContent = '点击“选择文件夹”或直接拖入目录';
+                trackFolderBadge.classList.add('hidden');
+                progressBar.value = 0;
+                progressFill.style.width = '0%';
+                currentTimeEl.textContent = '00:00';
+                totalDurationEl.textContent = '00:00';
+                updatePlayStateUI();
+            }
+
+            // === 事件绑定 ===
+            importFileBtn.addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', (e) => {
+                if (e.target.files.length > 0) {
+                    addFileEntries(Array.from(e.target.files).map(file => ({ file, relativePath: file.name })));
+                    fileInput.value = '';
+                }
+            });
+
+            importFolderBtn.addEventListener('click', () => folderInput.click());
+            folderInput.addEventListener('change', (e) => {
+                if (e.target.files.length > 0) {
+                    addFileEntries(Array.from(e.target.files).map(file => ({
+                        file,
+                        relativePath: file.webkitRelativePath || file.name
+                    })));
+                    folderInput.value = '';
+                }
+            });
+
+            // 拖拽文件夹或音频文件
+            let dragCounter = 0;
+            window.addEventListener('dragenter', (e) => {
+                e.preventDefault();
+                dragCounter++;
+                dropOverlay.classList.add('active');
+            });
+            window.addEventListener('dragleave', (e) => {
+                e.preventDefault();
+                dragCounter--;
+                if (dragCounter <= 0) {
+                    dragCounter = 0;
+                    dropOverlay.classList.remove('active');
+                }
+            });
+            window.addEventListener('dragover', (e) => e.preventDefault());
+            window.addEventListener('drop', async (e) => {
+                e.preventDefault();
+                dragCounter = 0;
+                dropOverlay.classList.remove('active');
+
+                const items = e.dataTransfer.items;
+                if (items && items.length > 0 && items[0].webkitGetAsEntry) {
+                    showToast('正在扫描目录...');
+                    const promises = [];
+                    for (let i = 0; i < items.length; i++) {
+                        const entry = items[i].webkitGetAsEntry();
+                        if (entry) promises.push(readEntryRecursively(entry));
+                    }
+                    const results = (await Promise.all(promises)).flat();
+                    addFileEntries(results);
+                } else if (e.dataTransfer.files.length > 0) {
+                    addFileEntries(Array.from(e.dataTransfer.files).map(file => ({
+                        file,
+                        relativePath: file.webkitRelativePath || file.name
+                    })));
+                }
+            });
+
+            // 搜索筛选
+            searchInput.addEventListener('input', (e) => {
+                searchQuery = e.target.value;
+                clearSearchBtn.classList.toggle('hidden', !searchQuery);
+                renderPlaylist();
+            });
+            clearSearchBtn.addEventListener('click', () => {
+                searchQuery = '';
+                searchInput.value = '';
+                clearSearchBtn.classList.add('hidden');
+                renderPlaylist();
+                searchInput.focus();
+            });
+
+            // 播放按钮与模式
+            playPauseBtn.addEventListener('click', () => isPlaying ? pauseAudio() : playAudio());
+            prevBtn.addEventListener('click', playPrev);
+            nextBtn.addEventListener('click', playNext);
+
+            modeBtn.addEventListener('click', () => {
+                if (playMode === 'list') {
+                    playMode = 'single';
+                    modeIcon.className = 'fa-solid fa-repeat text-sm';
+                    modeBadge.classList.remove('hidden');
+                    modeBtn.title = '单曲循环';
+                    showToast('单曲循环');
+                } else if (playMode === 'single') {
+                    playMode = 'shuffle';
+                    modeIcon.className = 'fa-solid fa-shuffle text-sm';
+                    modeBadge.classList.add('hidden');
+                    modeBtn.title = '随机播放';
+                    showToast('随机播放');
+                } else {
+                    playMode = 'list';
+                    modeIcon.className = 'fa-solid fa-repeat text-sm';
+                    modeBadge.classList.add('hidden');
+                    modeBtn.title = '列表循环';
+                    showToast('列表循环');
+                }
+            });
+
+            // 进度条
+            audio.addEventListener('timeupdate', () => {
+                if (isSeeking || !audio.duration) return;
+                const percent = (audio.currentTime / audio.duration) * 100;
+                progressBar.value = percent;
+                progressFill.style.width = `${percent}%`;
+                currentTimeEl.textContent = formatTime(audio.currentTime);
+            });
+            audio.addEventListener('loadedmetadata', () => {
+                totalDurationEl.textContent = formatTime(audio.duration);
+                if (currentIndex >= 0 && playlist[currentIndex]) {
+                    playlist[currentIndex].duration = audio.duration;
+                    const el = playlistContainer.querySelector(`[data-duration-id="${playlist[currentIndex].id}"]`);
+                    if (el) el.textContent = formatTime(audio.duration);
+                }
+            });
+            audio.addEventListener('ended', playNext);
+
+            progressBar.addEventListener('input', () => {
+                isSeeking = true;
+                progressFill.style.width = `${progressBar.value}%`;
+                if (audio.duration) {
+                    currentTimeEl.textContent = formatTime((progressBar.value / 100) * audio.duration);
+                }
+            });
+            progressBar.addEventListener('change', () => {
+                if (audio.duration) {
+                    audio.currentTime = (progressBar.value / 100) * audio.duration;
+                }
+                isSeeking = false;
+            });
+
+            // 音量与静音
+            function updateVolumeUI(vol) {
+                audio.volume = vol;
+                volumeBar.value = vol;
+                volumeFill.style.width = `${vol * 100}%`;
+                volumeIcon.className = vol === 0
+                    ? 'fa-solid fa-volume-xmark text-xs text-[#8E8E93]'
+                    : vol < 0.5
+                        ? 'fa-solid fa-volume-low text-xs'
+                        : 'fa-solid fa-volume-high text-xs';
+            }
+            updateVolumeUI(0.8);
+
+            volumeBar.addEventListener('input', () => {
+                const vol = parseFloat(volumeBar.value);
+                if (vol > 0) lastVolume = vol;
+                updateVolumeUI(vol);
+            });
+            muteBtn.addEventListener('click', () => {
+                if (audio.volume > 0) {
+                    lastVolume = audio.volume;
+                    updateVolumeUI(0);
+                } else {
+                    updateVolumeUI(lastVolume || 0.8);
+                }
+            });
+
+            // 清空列表
+            clearListBtn.addEventListener('click', () => {
+                playlist.forEach(t => { if (t.url) URL.revokeObjectURL(t.url); });
+                playlist = [];
+                resetPlayerUI();
+                showToast('列表已清空');
+            });
+
+            // 试听演示音频
+            playDemoBtn.addEventListener('click', () => {
+                const existingIdx = playlist.findIndex(t => t.isDemo);
+                if (existingIdx !== -1) {
+                    loadTrack(existingIdx, true);
+                    return;
+                }
+                const blob = createDemoWavBlob();
+                const url = URL.createObjectURL(blob);
+                playlist.push({
+                    id: 'demo-track',
+                    title: '午后轻音 (演示音频)',
+                    artist: 'Web Audio 合成',
+                    folder: '演示',
+                    relativePath: '午后轻音.wav',
+                    url,
+                    duration: 12,
+                    isDemo: true
+                });
+                loadTrack(playlist.length - 1, true);
+                showToast('正在播放演示音频');
+            });
+
+            // 键盘快捷键
+            window.addEventListener('keydown', (e) => {
+                if (['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+                if (e.code === 'Space') {
+                    e.preventDefault();
+                    isPlaying ? pauseAudio() : playAudio();
+                } else if (e.code === 'ArrowRight' && audio.duration) {
+                    e.preventDefault();
+                    audio.currentTime = Math.min(audio.duration, audio.currentTime + 5);
+                } else if (e.code === 'ArrowLeft' && audio.duration) {
+                    e.preventDefault();
+                    audio.currentTime = Math.max(0, audio.currentTime - 5);
+                }
+            });
+
+            // 初始化
+            renderPlaylist();
+            drawVisualizer();
+        });
+    </script>
+</body>
+</html>
